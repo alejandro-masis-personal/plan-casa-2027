@@ -414,18 +414,33 @@ function importData(j){
     if(Array.isArray(j))j={items:j};
     const low=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
     const pick=(list,v,def)=>{const x=list.find(a=>a.id===v||low(a.name)===low(v)||low(a.id)===low(v));return x?x.id:def};
-    let ni=0,nd=0,nc=0,np=0;
+    let ni=0,nd=0,nc=0,nu=0;
+    const setDl=(o,v)=>{v=String(v||'');if(!v||low(v)==='none'||low(v)==='ninguno'){o.dl='none';o.dlDate='';return}
+      if(/^\d{4}-\d{2}-\d{2}$/.test(v)){o.dl='date';o.dlDate=v;return}
+      const m=S.milestones.find(m=>low(m.name).includes(low(v))||low(v).includes(low(m.name)));if(m){o.dl='m:'+m.id;o.dlDate=''}};
     (j.items||[]).forEach(r=>{
       if(!r||!r.name)return;const cat=pick(CATS,r.cat,'mejoras');
-      const ex=S.items.find(i=>i.cat===cat&&low(i.name)===low(r.name)),ph=typeof r.photo==='string'&&r.photo.indexOf('data:image')===0?r.photo:null;
-      if(ex){if(ph&&!ex.photo){bput('img_'+ex.id,ph);ex.photo=1;np++}else nd++;return}
+      const ex=S.items.find(i=>i.cat===cat&&low(i.name)===low(r.name))||S.items.find(i=>low(i.name)===low(r.name)),ph=typeof r.photo==='string'&&r.photo.indexOf('data:image')===0?r.photo:null;
+      if(ex){let ch=0;const set=(k,v)=>{if(ex[k]!==v){ex[k]=v;ch=1}};
+        if(r.cat!==undefined)set('cat',cat);
+        if(r.pri!==undefined)set('pri',pick(PRI,r.pri,ex.pri));
+        if(r.status!==undefined)set('status',pick(STA,r.status,ex.status));
+        if(r.price!==undefined)set('price',num(r.price));
+        if(r.actual!==undefined)set('actual',num(r.actual));
+        if(r.notes!==undefined)set('notes',String(r.notes));
+        if(r.link!==undefined)set('link',String(r.link));
+        if(r.incl!==undefined)set('incl',String(r.incl));
+        if(r.newName)set('name',String(r.newName).trim());
+        if(r.deadline!==undefined){const b=[ex.dl,ex.dlDate].join();setDl(ex,r.deadline);if([ex.dl,ex.dlDate].join()!==b)ch=1}
+        if(ph&&blobs['img_'+ex.id]!==ph){bput('img_'+ex.id,ph);ex.photo=1;ch=1}
+        if(isDone(ex)&&!ex.plan){ex.plan=today();ch=1}
+        ch?nu++:nd++;return}
       const o={id:uid(),name:String(r.name).trim(),cat,pri:pick(PRI,r.pri,'importante'),status:pick(STA,r.status,'undef'),price:num(r.price),actual:0,dl:'none',dlDate:'',link:r.link||'',notes:r.notes||'',incl:r.incl||'',plan:null};
-      if(r.deadline){const m=S.milestones.find(m=>low(m.name).includes(low(r.deadline))||low(r.deadline).includes(low(m.name)));
-        if(/^\d{4}-\d{2}-\d{2}$/.test(r.deadline)){o.dl='date';o.dlDate=r.deadline}else if(m)o.dl='m:'+m.id}
+      if(r.deadline)setDl(o,r.deadline);
       if(ph){bput('img_'+o.id,ph);o.photo=1}
       if(isDone(o))o.plan=today();S.items.push(o);ni++});
     (j.incomes||[]).forEach(r=>{if(r&&r.date&&num(r.amount)){S.incomes.push({id:uid(),type:pick(INT,r.type,'otro'),label:r.label||'',amount:num(r.amount),date:r.date,received:!!r.received});nc++}});
-    save();closeSheet();render();toast(`${ni} ítems${nc?`, ${nc} ingresos`:''} agregados${np?`, ${np} fotos añadidas a ítems existentes`:''}${nd?`, ${nd} duplicados omitidos`:''}`);
+    save();closeSheet();render();toast(`${ni} nuevos, ${nu} actualizados${nd?`, ${nd} sin cambios`:''}${nc?`, ${nc} ingresos`:''}`);
 }
 function readSy(){const r=$('#s_r'),t=$('#s_t');if(r){SY.repo=r.value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\/$/,'');SY.token=t.value.trim();saveSY()}}
 function exportData(){
