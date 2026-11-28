@@ -66,7 +66,7 @@ h1{font-size:34px;font-weight:700;letter-spacing:.3px;margin:0}
 .sh b{font-size:17px}
 .sh .lnk{min-width:70px}.sh .lnk.b{text-align:right}
 .row input:not([type=checkbox]),.row select{border:0;background:none;text-align:right;flex:1;min-width:0;font-size:17px;color:var(--blue);outline:none}
-.row input[type=text]{color:var(--text)}
+.row input[type=text],.row input[type=password]{color:var(--text)}
 .row select{text-align-last:right;direction:rtl}
 textarea{width:100%;border:0;background:none;min-height:64px;resize:none;outline:none;font-size:16px}
 .photo{height:170px;border-radius:12px;background:var(--card);display:flex;align-items:center;justify-content:center;color:var(--blue);margin-bottom:22px;overflow:hidden;position:relative}
@@ -126,14 +126,91 @@ function toast(t){const e=document.createElement('div');e.className='toast';e.te
 
 /* ============ Estado y almacenamiento ============ */
 const KEY='casa_planner_v1';
-function fresh(){return{settings:{base:0,buffer:0,quincena:0,stores:'epa.co.cr, gollo.com, novex.cr, walmart.co.cr'},incomes:[],milestones:[{id:uid(),name:'Venta de la casa actual',date:'',e:'🏷️'},{id:uid(),name:'Compra de la casa nueva',date:'',e:'🔑'},{id:uid(),name:'Mudanza',date:'',e:'🚚'}],items:[]}}
+function fresh(){return{settings:{base:0,buffer:0,quincena:0,stores:'epa.co.cr, gollo.com, novex.cr, walmart.co.cr'},incomes:[],milestones:[{id:'m_venta',name:'Venta de la casa actual',date:'',e:'🏷️'},{id:'m_compra',name:'Compra de la casa nueva',date:'',e:'🔑'},{id:'m_mudanza',name:'Mudanza',date:'',e:'🚚'}],items:[],del:{}}}
 let S=(()=>{try{const j=JSON.parse(localStorage.getItem(KEY));if(j&&j.items)return j}catch(e){}return fresh()})();
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('No se pudo guardar (almacenamiento lleno)')}}
+function saveLocal(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('No se pudo guardar (almacenamiento lleno)')}}
+function save(){stamp();saveLocal();schedPush()}
 let db=null;const blobs={};
 const idb=()=>new Promise(res=>{try{const r=indexedDB.open('casa_blobs',1);r.onupgradeneeded=()=>r.result.createObjectStore('b');r.onsuccess=()=>res(r.result);r.onerror=()=>res(null)}catch(e){res(null)}});
-function bput(k,v){blobs[k]=v;if(db)try{db.transaction('b','readwrite').objectStore('b').put(v,k)}catch(e){}}
-function bdel(k){delete blobs[k];if(db)try{db.transaction('b','readwrite').objectStore('b').delete(k)}catch(e){}}
+function bput(k,v){blobs[k]=v;SY.dirty[k]=1;delete SY.delb[k];saveSY();if(db)try{db.transaction('b','readwrite').objectStore('b').put(v,k)}catch(e){}}
+function bdel(k){delete blobs[k];delete SY.dirty[k];SY.delb[k]=1;saveSY();if(db)try{db.transaction('b','readwrite').objectStore('b').delete(k)}catch(e){}}
+function bloc(k,v){blobs[k]=v;if(db)try{db.transaction('b','readwrite').objectStore('b').put(v,k)}catch(e){}}
 const ball=()=>new Promise(res=>{if(!db)return res();try{const rq=db.transaction('b').objectStore('b').openCursor();rq.onsuccess=()=>{const c=rq.result;if(c){blobs[c.key]=c.value;c.continue()}else res()};rq.onerror=()=>res()}catch(e){res()}});
+
+/* ============ Sync con GitHub ============ */
+const SK='casa_sync_v1';
+let SY=(()=>{try{return JSON.parse(localStorage.getItem(SK))||{}}catch(e){return{}}})();
+SY.dirty=SY.dirty||{};SY.delb=SY.delb||{};
+const saveSY=()=>{try{localStorage.setItem(SK,JSON.stringify(SY))}catch(e){}};
+const syOn=()=>!!(SY.repo&&SY.token);
+let syMsg='',syBusy=false,syTimer=null;
+function sySet(m){syMsg=m;document.querySelectorAll('.sy').forEach(e=>e.textContent=m)}
+const u8=s=>btoa(unescape(encodeURIComponent(s)));
+const fromU8=b=>decodeURIComponent(escape(atob(b.replace(/\s/g,''))));
+const hashRec=r=>{const x=Object.assign({},r);delete x.u;return JSON.stringify(x)};
+function rehash(){S._h={};['incomes','milestones','items'].forEach(k=>S[k].forEach(r=>S._h[r.id]=hashRec(r)));S._h._s=JSON.stringify(S.settings)}
+function stamp(){
+  S._h=S._h||{};S.del=S.del||{};const now=Date.now(),ids=new Set();
+  ['incomes','milestones','items'].forEach(k=>S[k].forEach(r=>{ids.add(r.id);const h=hashRec(r);if(S._h[r.id]!==h){r.u=now;S._h[r.id]=h}}));
+  Object.keys(S._h).forEach(id=>{if(id!=='_s'&&!ids.has(id)){S.del[id]=now;delete S._h[id]}});
+  const sh=JSON.stringify(S.settings);if(S._h._s!==sh){S.settingsU=now;S._h._s=sh}
+}
+function mergeState(a,b){
+  const del=Object.assign({},b.del||{});Object.keys(a.del||{}).forEach(k=>del[k]=Math.max(del[k]||0,a.del[k]));
+  const out={del,settingsU:Math.max(a.settingsU||0,b.settingsU||0),settings:(a.settingsU||0)>(b.settingsU||0)?a.settings:b.settings};
+  ['incomes','milestones','items'].forEach(k=>{
+    const m=new Map();
+    (b[k]||[]).concat(a[k]||[]).forEach(r=>{const o=m.get(r.id);if(!o||(r.u||0)>(o.u||0)||((r.u||0)===(o.u||0)&&a[k]&&a[k].includes(r)))m.set(r.id,r)});
+    out[k]=[...m.values()].filter(r=>!(del[r.id]!==undefined&&del[r.id]>=(r.u||0)));
+  });
+  return out;
+}
+const norm=s=>{const f=k=>(s[k]||[]).map(r=>hashRec(r)+'|'+(r.u||0)).sort().join('~');return JSON.stringify([s.settings,s.settingsU||0,f('incomes'),f('milestones'),f('items'),Object.keys(s.del||{}).sort().map(k=>k+s.del[k])])};
+function gh(path,o){o=o||{};return fetch('https://api.github.com/repos/'+SY.repo+'/contents/'+path,{method:o.method||'GET',cache:'no-store',headers:Object.assign({Authorization:'Bearer '+SY.token,Accept:'application/vnd.github+json'},o.headers||{}),body:o.body?JSON.stringify(o.body):undefined})}
+async function errMsg(r){if(r.status===401)return'Token inválido o vencido';if(r.status===403)return'Sin permiso (el token necesita Contents: Read and write)';if(r.status===404)return'Repositorio no encontrado (revisa nombre y acceso del token)';try{return(await r.json()).message}catch(e){return'Error '+r.status}}
+function schedPush(){if(!syOn())return;clearTimeout(syTimer);syTimer=setTimeout(()=>syncNow(false),3000)}
+const liveBlob=k=>S.items.some(i=>i.id===k.slice(4));
+async function syncBlobs(){
+  const r=await gh('blobs'),rem={};
+  if(r.status===200)(await r.json()).forEach(f=>rem[f.name]=f.sha);else if(r.status!==404)throw new Error(await errMsg(r));
+  for(const k of Object.keys(SY.delb)){const n=k+'.txt';if(rem[n]){const d=await gh('blobs/'+n,{method:'DELETE',body:{message:'borrar',sha:rem[n]}});if(!d.ok&&d.status!==404)throw new Error(await errMsg(d))}delete SY.delb[k];delete rem[n]}
+  for(const k of Object.keys(blobs)){const n=k+'.txt';if(!liveBlob(k)||(rem[n]&&!SY.dirty[k]))continue;
+    const p=await gh('blobs/'+n,{method:'PUT',body:{message:'blob',content:btoa(blobs[k]),sha:rem[n]}});if(!p.ok)throw new Error(await errMsg(p));delete SY.dirty[k];rem[n]=(await p.json()).content.sha}
+  for(const n of Object.keys(rem)){const k=n.replace(/\.txt$/,'');if(k in blobs||!liveBlob(k))continue;
+    const g=await gh('blobs/'+n,{headers:{Accept:'application/vnd.github.raw+json'}});if(g.ok)bloc(k,await g.text())}
+  saveSY();
+}
+async function syncNow(manual){
+  if(!syOn()){if(manual)toast('Configura el sync en Ajustes');return}
+  if(syBusy){clearTimeout(syTimer);syTimer=setTimeout(()=>syncNow(manual),2000);return}
+  syBusy=true;sySet('☁︎ Sincronizando…');
+  try{
+    stamp();
+    const r=await gh('data.json');let remote=null,sha;
+    if(r.status===200){const j=await r.json();sha=j.sha;remote=JSON.parse(fromU8(j.content))}
+    else if(r.status!==404)throw new Error(await errMsg(r));
+    let merged=S;
+    if(remote){
+      const pristine=!S.incomes.length&&!S.items.length&&!(+S.settings.base);
+      if(!SY.last&&(pristine||confirm('Ya hay datos en la nube.\n\nAceptar = usar los de la nube y descartar los de este dispositivo.\nCancelar = combinar ambos.')))merged=remote;
+      else merged=mergeState(S,remote);
+    }
+    merged.settings=Object.assign({base:0,buffer:0,quincena:0,stores:''},merged.settings);merged.del=merged.del||{};
+    S=merged;rehash();saveLocal();
+    if(!remote||norm(S)!==norm(remote)){
+      const body={message:'sync '+new Date().toISOString(),content:u8(JSON.stringify(S,(k,v)=>k==='_h'?undefined:v)),sha};
+      const p=await gh('data.json',{method:'PUT',body});
+      if(p.status===409||p.status===422){syBusy=false;return syncNow(manual)}
+      if(!p.ok)throw new Error(await errMsg(p));
+    }
+    await syncBlobs();
+    SY.last=Date.now();saveSY();
+    sySet('☁︎ Sincronizado '+new Date().toLocaleTimeString('es-CR',{hour:'2-digit',minute:'2-digit'}));
+    if(!$('#ov'))render();
+    if(manual)toast('Sincronizado');
+  }catch(e){sySet('☁︎ Error: '+e.message);if(manual)toast(e.message)}
+  syBusy=false;
+}
 
 /* ============ Modelo de efectivo ============ */
 const isDone=it=>it.status==='bought'||it.status==='inst';
@@ -194,7 +271,7 @@ function vFin(){
   const L=ledger(),f=ui.fix,base=+S.settings.base||0;
   const totalIn=S.incomes.reduce((s,i)=>s+(+i.amount||0),0);
   const end=L.length?L[L.length-1].bal:base;
-  let h=`<div class="nav"><h1>Finanzas</h1><button class="lnk" data-a="settings">Ajustes</button></div>`;
+  let h=`<div class="nav"><h1>Finanzas</h1><button class="lnk" data-a="settings">Ajustes</button></div>${syOn()?`<div class="sub sy" style="margin:-6px 0 12px">${esc(syMsg)}</div>`:''}`;
   if(f){const it=S.items.find(i=>i.id===f.id);
     h+=`<div class="warn"><b>Ajustar ingresos para «${esc(it.name)}»</b><br>Para programarlo el ${fd(f.date)} faltan <b>${fm(f.short)}</b>. Sube una quincena o bono marcado en naranja (fecha ${fd(f.fail)} o antes) o agrega un ingreso.
     <button class="btn" data-a="addInc" data-d="${f.date}">+ Agregar ingreso extra</button><button class="btn g" style="margin-top:8px" data-a="cancelFix">Cancelar</button></div>`}
@@ -271,15 +348,22 @@ function settingsSheet(){
    <div class="row"><span>Colchón mínimo ₡</span><input id="s_f" class="money" inputmode="numeric" value="${fnum(S.settings.buffer)}"></div>
    <div class="row"><span>Tiendas locales</span><input id="s_s" type="text" value="${esc(S.settings.stores)}"></div></div>
    <div class="foot" style="margin-top:-12px">Efectivo base: lo que tienen hoy antes de los ingresos listados. Colchón: saldo que nunca debe bajar de ahí. Tiendas: dominios que se buscan vía Google (separados por coma).</div>
+   <div class="gh"><span>Sincronización (GitHub)</span></div><div class="group">
+   <div class="row"><span>Repositorio</span><input id="s_r" type="text" placeholder="usuario/casa-data" autocapitalize="off" autocorrect="off" value="${esc(SY.repo||'')}"></div>
+   <div class="row"><span>Token</span><input id="s_t" type="password" placeholder="github_pat_…" value="${esc(SY.token||'')}"></div>
+   <div class="row" data-a="syncNow"><span style="color:var(--blue)">Sincronizar ahora</span><span class="sub sy">${esc(syMsg)}</span></div>
+   ${syOn()?'<div class="row" data-a="syncOff"><span style="color:var(--red)">Desconectar sync</span></div>':''}</div>
+   <div class="foot" style="margin-top:-12px">Guarda tus datos en un repo de GitHub y los mantiene iguales en todos tus dispositivos. Usa el mismo repo y token en cada uno.</div>
    <div class="group">
    <div class="row" data-a="export"><span style="color:var(--blue)">Exportar respaldo (.json)</span></div>
    <div class="row" data-a="import"><span style="color:var(--blue)">Importar respaldo</span></div>
    <div class="row" data-a="reset"><span style="color:var(--red)">Borrar todos los datos</span></div></div>
    <input type="file" id="s_i" accept=".json,application/json" hidden>
    <div class="foot" style="margin-top:-12px">Los datos viven solo en este dispositivo. Exporta un respaldo de vez en cuando.</div>`;
-  sheet('Ajustes',body,()=>{S.settings.base=num($('#s_b').value);S.settings.buffer=num($('#s_f').value);S.settings.stores=$('#s_s').value;save();render()});
+  sheet('Ajustes',body,()=>{S.settings.base=num($('#s_b').value);S.settings.buffer=num($('#s_f').value);S.settings.stores=$('#s_s').value;readSy();save();render();if(syOn())syncNow(false)});
   $('#s_i').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!j.state||!j.state.items)throw 0;S=j.state;Object.keys(blobs).forEach(bdel);Object.keys(j.blobs||{}).forEach(k=>bput(k,j.blobs[k]));save();closeSheet();render();toast('Respaldo importado')}catch(x){toast('Archivo inválido')}};r.readAsText(f)};
 }
+function readSy(){const r=$('#s_r'),t=$('#s_t');if(r){SY.repo=r.value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\/$/,'');SY.token=t.value.trim();saveSY()}}
 function exportData(){
   const s=JSON.stringify({state:S,blobs});const blob=new Blob([s],{type:'application/json'});const name='planificador-casa-'+today()+'.json';
   const file=new File([blob],name,{type:'application/json'});
@@ -458,7 +542,9 @@ document.addEventListener('click',e=>{
   else if(a==='settings')settingsSheet();
   else if(a==='export')exportData();
   else if(a==='import')$('#s_i').click();
-  else if(a==='reset'){if(confirm('¿Borrar TODOS los datos de este dispositivo?')){localStorage.removeItem(KEY);Object.keys(blobs).forEach(bdel);S=fresh();closeSheet();render()}}
+  else if(a==='syncNow'){readSy();syncNow(true)}
+  else if(a==='syncOff'){SY.repo='';SY.token='';SY.last=0;saveSY();sySet('');closeSheet();render();toast('Sync desconectado')}
+  else if(a==='reset'){if(confirm(syOn()?'¿Borrar TODOS los datos? Con el sync activo también se borrarán de la nube.':'¿Borrar TODOS los datos de este dispositivo?')){stamp();const old=Object.keys(S._h).filter(k=>k!=='_s'),ts=Date.now()-1;Object.keys(blobs).forEach(bdel);S=fresh();old.forEach(id=>S.del[id]=ts);S.del=Object.assign({},S.del);saveLocal();stamp();save();closeSheet();render()}}
   else if(a==='addMs')msSheet();
   else if(a==='editMs')msSheet(d.id);
   else if(a==='delMs'){if(confirm('¿Eliminar hito?')){S.milestones=S.milestones.filter(m=>m.id!==d.id);S.items.forEach(i=>{if(i.dl==='m:'+d.id)i.dl='none'});save();closeSheet();render()}}
@@ -498,7 +584,10 @@ document.addEventListener('focusout',e=>{if(e.target.classList&&e.target.classLi
 /* ============ Ícono de app e inicio ============ */
 (function(){const c=document.createElement('canvas');c.width=c.height=180;const g=c.getContext('2d'),gr=g.createLinearGradient(0,0,180,180);gr.addColorStop(0,'#5AC8FA');gr.addColorStop(1,'#007AFF');g.fillStyle=gr;g.fillRect(0,0,180,180);g.fillStyle='#fff';g.beginPath();g.moveTo(90,38);g.lineTo(148,88);g.lineTo(132,88);g.lineTo(132,138);g.lineTo(48,138);g.lineTo(48,88);g.lineTo(32,88);g.closePath();g.fill();g.fillStyle='#007AFF';g.fillRect(78,102,24,36);const l=document.createElement('link');l.rel='apple-touch-icon';l.href=c.toDataURL();document.head.appendChild(l)})();
 render();
-idb().then(d=>{db=d;return ball()}).then(()=>render());
+idb().then(d=>{db=d;return ball()}).then(()=>{render();syncNow(false)});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow(false)});
+window.addEventListener('online',()=>syncNow(false));
+setInterval(()=>{if(!document.hidden&&!$('#ov'))syncNow(false)},60000);
 if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
 </script>
 </body>
