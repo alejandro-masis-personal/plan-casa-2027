@@ -96,6 +96,7 @@ svg.ch{width:100%;height:auto;display:block}
 <body>
 <div id="app"></div>
 <div class="tb"><div>
+ <button data-a="tab" data-t="home"><svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>Inicio</button>
  <button data-a="tab" data-t="fin"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h13v3"/><rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="16.5" cy="13.5" r="1.2"/></svg>Finanzas</button>
  <button data-a="tab" data-t="wish"><svg viewBox="0 0 24 24"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg>Wishlist</button>
  <button data-a="tab" data-t="plan"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Planeación</button>
@@ -181,7 +182,7 @@ async function syncBlobs(){
   saveSY();
 }
 async function syncNow(manual){
-  if(!syOn()){if(manual)toast('Configura el sync en Ajustes');return}
+  if(!syOn()){if(manual)toast(!SY.repo?'Falta el repositorio (formato usuario/casa-data)':'Falta el token');return}
   if(syBusy){clearTimeout(syTimer);syTimer=setTimeout(()=>syncNow(manual),2000);return}
   syBusy=true;sySet('☁︎ Sincronizando…');
   try{
@@ -246,10 +247,10 @@ function autoArrange(reset){
 }
 
 /* ============ Estado de UI ============ */
-let tab='fin';const ui={q:'',cat:'all',pri:'all',sta:'all',sort:'pri',fix:null};
+let tab='home';const ui={q:'',cat:'all',pri:'all',sta:'all',sort:'pri',fix:null};
 let tmp={};
 function render(){
-  const v={fin:vFin,wish:vWish,plan:vPlan,buy:vBuy}[tab]();
+  const v={home:vHome,fin:vFin,wish:vWish,plan:vPlan,buy:vBuy}[tab]();
   $('#app').innerHTML=v;
   document.querySelectorAll('.tb button').forEach(b=>b.classList.toggle('on',b.dataset.t===tab));
 }
@@ -265,6 +266,45 @@ function sheet(title,body,onSave,o){
 }
 function closeSheet(){const o=$('#ov');if(o)o.remove();document.body.style.overflow=''}
 const opt=(list,sel)=>list.map(x=>`<option value="${x.id}"${x.id===sel?' selected':''}>${esc(x.name)}</option>`).join('');
+
+/* ============ INICIO ============ */
+function vHome(){
+  const L=ledger(),buf=+S.settings.buffer||0,base=+S.settings.base||0,t=today();
+  const conf=base+S.incomes.filter(i=>i.received).reduce((s,i)=>s+(+i.amount||0),0)-S.items.filter(isDone).reduce((s,i)=>s+cost(i),0);
+  const nm=S.milestones.filter(m=>m.date&&m.date>=t).sort((a,b)=>a.date.localeCompare(b.date))[0];
+  let h=`<div class="nav"><h1>Inicio</h1><button class="lnk" data-a="settings">Ajustes</button></div>${syOn()?`<div class="sub sy" style="margin:-6px 0 12px">${esc(syMsg)}</div>`:''}`;
+  h+=`<div class="stats" style="grid-template-columns:1fr 1fr"><div class="stat"><span class="sub">Efectivo confirmado hoy</span><b style="font-size:22px" class="${conf<0?'neg':''}">${fm(conf)}</b><span class="sub">Base + recibido − comprado</span></div>`+
+    (nm?`<div class="stat" data-a="tab" data-t="fin"><span class="sub">${nm.e||'📍'} ${esc(nm.name)}</span><b style="font-size:22px">${days(nm.date)===0?'Hoy':days(nm.date)+' días'}</b><span class="sub">${fd(nm.date,1)} · efectivo ${fm(balAt(nm.date))}</span></div>`:`<div class="stat" data-a="tab" data-t="fin"><span class="sub">Próximo hito</span><b>Define las fechas</b><span class="sub">en Finanzas ›</span></div>`)+`</div>`;
+  h+=`<div class="btns"><button class="btn" data-a="addItem">+ Ítem</button><button class="btn g" data-a="addInc">+ Ingreso</button></div>`;
+  if(!S.items.length&&!S.incomes.length){
+    return h+`<div class="gh"><span>Para empezar</span></div><div class="group">
+    <div class="row" data-a="settings"><span>1️⃣</span><div class="grow">Define el efectivo base y conecta el sync</div><span class="chev">›</span></div>
+    <div class="row" data-a="tab" data-t="fin"><span>2️⃣</span><div class="grow">Genera quincenas y fija las fechas de los hitos</div><span class="chev">›</span></div>
+    <div class="row" data-a="tab" data-t="wish"><span>3️⃣</span><div class="grow">Agrega ítems al wishlist</div><span class="chev">›</span></div>
+    <div class="row" data-a="tab" data-t="plan"><span>4️⃣</span><div class="grow">Programa las compras en Planeación</div><span class="chev">›</span></div></div>`}
+  const al=[],def=L.find(e=>e.bal<buf-.5);
+  if(def)al.push(['🔴','Déficit de efectivo el '+fd(def.date,1),'plan']);
+  const late=S.items.filter(i=>!isDone(i)&&i.plan&&dl(i)&&i.plan>dl(i));
+  if(late.length)al.push(['🟠',late.length+' ítem'+(late.length>1?'s':'')+' programado'+(late.length>1?'s':'')+' después de su deadline','plan']);
+  S.items.filter(i=>!isDone(i)&&dl(i)&&days(dl(i))>=0&&days(dl(i))<=14).sort((a,b)=>dl(a).localeCompare(dl(b))).slice(0,3).forEach(i=>al.push(['⏰','Deadline en '+days(dl(i))+' d: '+i.name+(i.plan?'':' (sin programar)'),i.plan?'buy':'plan']));
+  const urg=S.items.filter(i=>i.pri==='urgente'&&!i.plan&&!isDone(i)).length;
+  if(urg)al.push(['🟠',urg+' urgente'+(urg>1?'s':'')+' sin programar','plan']);
+  const np=S.items.filter(i=>!isDone(i)&&!cost(i)).length;
+  if(np)al.push(['💬',np+' ítem'+(np>1?'s':'')+' sin precio','wish']);
+  const pi=S.items.filter(i=>i.status==='bought').length;
+  if(pi)al.push(['🔧',pi+' comprado'+(pi>1?'s':'')+' por instalar','buy']);
+  h+=`<div class="gh"><span>Alertas</span></div><div class="group">`+(al.length?al.map(a=>`<div class="row" data-a="tab" data-t="${a[2]}"><span>${a[0]}</span><div class="grow">${esc(a[1])}</div><span class="chev">›</span></div>`).join(''):`<div class="row"><span>✅</span><div class="grow">Todo en orden</div></div>`)+`</div>`;
+  const nx=S.items.filter(i=>i.plan&&!isDone(i)).sort((a,b)=>a.plan.localeCompare(b.plan)||rank(a.pri)-rank(b.pri)).slice(0,5);
+  h+=`<div class="gh"><span>Próximas compras</span><span data-a="tab" data-t="buy" style="color:var(--blue);text-transform:none">Ver todas</span></div><div class="group">`;
+  h+=nx.length?nx.map(it=>{const p=PRI.find(p=>p.id===it.pri),s=STA.find(s=>s.id===it.status),n=STA[STA.findIndex(x=>x.id===it.status)+1],dd=days(it.plan);
+    return `<div class="row" data-a="editItem" data-id="${it.id}"><i class="pbar" style="background:${p.c}"></i><div class="grow" style="padding-left:6px"><div class="nm">${esc(it.name)}</div><div class="sub">${fd(it.plan)} · ${dd>=0?'en '+dd+' d':'hace '+(-dd)+' d'} · <span style="color:${s.c}">${s.name}</span></div></div><div style="text-align:right"><div class="pr">${fm(cost(it))}</div>${n?`<button class="pill" style="color:var(--blue);border:0;margin-top:4px" data-a="adv" data-id="${it.id}">→ ${n.name}</button>`:''}</div></div>`}).join(''):`<div class="row" data-a="tab" data-t="plan"><span class="sub">Nada programado todavía. Ir a Planeación ›</span></div>`;
+  h+=`</div><div class="gh"><span>Progreso por categoría</span></div><div class="group">`;
+  CATS.forEach(c=>{const it=S.items.filter(i=>i.cat===c.id);if(!it.length)return;const n=it.length,d=it.filter(i=>i.status==='inst').length,b=it.filter(i=>i.status==='bought').length,pend=it.filter(i=>!isDone(i)).reduce((s,i)=>s+cost(i),0);
+    h+=`<div class="row" data-a="flt" data-k="cat" data-v="${c.id}" data-go="wish" style="display:block"><div style="display:flex;justify-content:space-between"><span>${c.e} ${c.name}</span><span class="sub">${d}/${n} instalados</span></div><div style="height:6px;border-radius:3px;background:var(--fill);overflow:hidden;display:flex;margin:7px 0 5px"><i style="width:${d/n*100}%;background:var(--green)"></i><i style="width:${b/n*100}%;background:var(--orange)"></i></div><div class="sub">${b?b+' comprados · ':''}Pendiente ${fm(pend)}</div></div>`});
+  const spent=S.items.filter(isDone).reduce((s,i)=>s+cost(i),0),pend=S.items.filter(i=>!isDone(i)).reduce((s,i)=>s+cost(i),0);
+  h+=`</div><div class="stats"><div class="stat"><span class="sub">Gastado</span><b>${fm(spent)}</b></div><div class="stat"><span class="sub">Pendiente</span><b>${fm(pend)}</b></div><div class="stat"><span class="sub">Total plan</span><b>${fm(spent+pend)}</b></div></div>`;
+  return h;
+}
 
 /* ============ FINANZAS ============ */
 function vFin(){
@@ -355,13 +395,35 @@ function settingsSheet(){
    ${syOn()?'<div class="row" data-a="syncOff"><span style="color:var(--red)">Desconectar sync</span></div>':''}</div>
    <div class="foot" style="margin-top:-12px">Guarda tus datos en un repo de GitHub y los mantiene iguales en todos tus dispositivos. Usa el mismo repo y token en cada uno.</div>
    <div class="group">
+   <div class="row" data-a="impItems"><span style="color:var(--blue)">Importar ítems / ingresos (archivo .json)</span></div>
    <div class="row" data-a="export"><span style="color:var(--blue)">Exportar respaldo (.json)</span></div>
    <div class="row" data-a="import"><span style="color:var(--blue)">Importar respaldo</span></div>
    <div class="row" data-a="reset"><span style="color:var(--red)">Borrar todos los datos</span></div></div>
    <input type="file" id="s_i" accept=".json,application/json" hidden>
    <div class="foot" style="margin-top:-12px">Los datos viven solo en este dispositivo. Exporta un respaldo de vez en cuando.</div>`;
   sheet('Ajustes',body,()=>{S.settings.base=num($('#s_b').value);S.settings.buffer=num($('#s_f').value);S.settings.stores=$('#s_s').value;readSy();save();render();if(syOn())syncNow(false)});
-  $('#s_i').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!j.state||!j.state.items)throw 0;S=j.state;Object.keys(blobs).forEach(bdel);Object.keys(j.blobs||{}).forEach(k=>bput(k,j.blobs[k]));save();closeSheet();render();toast('Respaldo importado')}catch(x){toast('Archivo inválido')}};r.readAsText(f)};
+  $('#s_i').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const j=JSON.parse(r.result);if(!j.state&&(Array.isArray(j)||j.items||j.incomes)){importData(j);return}if(!j.state||!j.state.items)throw 0;S=j.state;Object.keys(blobs).forEach(bdel);Object.keys(j.blobs||{}).forEach(k=>bput(k,j.blobs[k]));save();closeSheet();render();toast('Respaldo importado')}catch(x){toast('Archivo inválido')}};r.readAsText(f)};
+}
+function impSheet(){
+  sheet('Importar',`<div class="foot" style="margin:0 0 12px">Elige el archivo .json que te dio Claude, o pega su contenido abajo. Se agrega a lo que ya tienes (no reemplaza nada) y se omiten ítems con el mismo nombre y categoría.</div><div class="group"><div class="row" data-a="impFile"><span style="color:var(--blue)">Elegir archivo .json…</span></div></div><input type="file" id="imp_f" accept=".json,application/json,text/plain" hidden><div class="group"><div class="row"><textarea id="imp" style="min-height:180px;font-size:14px;font-family:ui-monospace,Menlo,monospace" placeholder='O pega aquí: {"items":[{"name":"Sofá","cat":"mejoras","pri":"importante","price":450000}]}'></textarea></div></div>`,()=>{
+    let j;try{j=JSON.parse($('#imp').value.trim().replace(/^```(json)?|```$/g,''))}catch(e){toast('JSON inválido');return false}
+    importData(j)});
+  $('#imp_f').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{importData(JSON.parse(r.result))}catch(x){toast('Archivo inválido')}};r.readAsText(f)};
+}
+function importData(j){
+    if(Array.isArray(j))j={items:j};
+    const low=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
+    const pick=(list,v,def)=>{const x=list.find(a=>a.id===v||low(a.name)===low(v)||low(a.id)===low(v));return x?x.id:def};
+    let ni=0,nd=0,nc=0;
+    (j.items||[]).forEach(r=>{
+      if(!r||!r.name)return;const cat=pick(CATS,r.cat,'mejoras');
+      if(S.items.some(i=>i.cat===cat&&low(i.name)===low(r.name))){nd++;return}
+      const o={id:uid(),name:String(r.name).trim(),cat,pri:pick(PRI,r.pri,'importante'),status:pick(STA,r.status,'undef'),price:num(r.price),actual:0,dl:'none',dlDate:'',link:r.link||'',notes:r.notes||'',incl:r.incl||'',plan:null};
+      if(r.deadline){const m=S.milestones.find(m=>low(m.name).includes(low(r.deadline))||low(r.deadline).includes(low(m.name)));
+        if(/^\d{4}-\d{2}-\d{2}$/.test(r.deadline)){o.dl='date';o.dlDate=r.deadline}else if(m)o.dl='m:'+m.id}
+      if(isDone(o))o.plan=today();S.items.push(o);ni++});
+    (j.incomes||[]).forEach(r=>{if(r&&r.date&&num(r.amount)){S.incomes.push({id:uid(),type:pick(INT,r.type,'otro'),label:r.label||'',amount:num(r.amount),date:r.date,received:!!r.received});nc++}});
+    save();closeSheet();render();toast(`${ni} ítems${nc?`, ${nc} ingresos`:''} agregados${nd?`, ${nd} duplicados omitidos`:''}`);
 }
 function readSy(){const r=$('#s_r'),t=$('#s_t');if(r){SY.repo=r.value.trim().replace(/^https?:\/\/github\.com\//,'').replace(/\/$/,'');SY.token=t.value.trim();saveSY()}}
 function exportData(){
@@ -542,6 +604,8 @@ document.addEventListener('click',e=>{
   else if(a==='settings')settingsSheet();
   else if(a==='export')exportData();
   else if(a==='import')$('#s_i').click();
+  else if(a==='impItems')impSheet();
+  else if(a==='impFile')$('#imp_f').click();
   else if(a==='syncNow'){readSy();syncNow(true)}
   else if(a==='syncOff'){SY.repo='';SY.token='';SY.last=0;saveSY();sySet('');closeSheet();render();toast('Sync desconectado')}
   else if(a==='reset'){if(confirm(syOn()?'¿Borrar TODOS los datos? Con el sync activo también se borrarán de la nube.':'¿Borrar TODOS los datos de este dispositivo?')){stamp();const old=Object.keys(S._h).filter(k=>k!=='_s'),ts=Date.now()-1;Object.keys(blobs).forEach(bdel);S=fresh();old.forEach(id=>S.del[id]=ts);S.del=Object.assign({},S.del);saveLocal();stamp();save();closeSheet();render()}}
@@ -557,7 +621,7 @@ document.addEventListener('click',e=>{
   else if(a==='fix'){ui.fix={id:d.id,date:d.d,short:+d.s,fail:d.f};closeSheet();tab='fin';render();window.scrollTo(0,0)}
   else if(a==='addItem')itemSheet();
   else if(a==='editItem'){itemSheet(d.id)}
-  else if(a==='flt'){ui[d.k]=d.v;render()}
+  else if(a==='flt'){ui[d.k]=d.v;if(d.go){tab=d.go;window.scrollTo(0,0)}render()}
   else if(a==='seg'){tmp[d.k==='sta'?'sta':'pri']=d.v;t.parentNode.querySelectorAll('button').forEach(b=>b.classList.toggle('on',b===t));
     if(d.k==='sta'){$('#rAct').style.display=(d.v==='bought'||d.v==='inst')?'':'none';$('#plbl').textContent=d.v==='undef'?'(estimado)':''}}
   else if(a==='pickPhoto'){if(!e.target.closest('.x'))$('#i_file').click()}
@@ -578,7 +642,8 @@ document.addEventListener('click',e=>{
   else if(a==='adv'){e.stopPropagation();const it=S.items.find(i=>i.id===d.id),i=STA.findIndex(s=>s.id===it.status);it.status=STA[i+1].id;if(isDone(it)&&!it.plan)it.plan=today();save();render()}
   else if(a==='copyList')copyList();
 });
-document.addEventListener('input',e=>{if(e.target.id==='q'){ui.q=e.target.value;$('#wl').innerHTML=wlist()}});
+document.addEventListener('input',e=>{if(e.target.id==='q'){ui.q=e.target.value;$('#wl').innerHTML=wlist()}if(e.target.id==='s_r'||e.target.id==='s_t')readSy()});
+document.addEventListener('change',e=>{if(e.target.id==='s_r'||e.target.id==='s_t')readSy()});
 document.addEventListener('focusout',e=>{if(e.target.classList&&e.target.classList.contains('money'))e.target.value=fnum(e.target.value)});
 
 /* ============ Ícono de app e inicio ============ */
